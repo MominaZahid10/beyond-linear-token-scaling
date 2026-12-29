@@ -1,0 +1,247 @@
+\documentclass[conference,12pt]{IEEEtran}
+\usepackage{amsmath,amssymb,booktabs,array,graphicx,setspace,xcolor,listings,pgfplots,cite,url}
+\usepackage{iftex}
+\ifxetex % Times-compatible font when built with XeTeX/tectonic; pdfLaTeX (Overleaf) already uses Times
+\usepackage{fontspec}\setmainfont{texgyretermes}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\fi
+\usepackage[hidelinks]{hyperref}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.17}
+\definecolor{sA}{HTML}{257DE0}\definecolor{sB}{HTML}{F47230}\definecolor{sC}{HTML}{00B894}
+\pgfplotsset{every axis/.append style={font=\footnotesize,grid=major,grid style={black!10},axis line style={black!45},
+ tick style={black!45},legend style={draw=none,fill=none,font=\footnotesize},legend cell align=left}}
+\newcommand{\nin}{n_i}\newcommand{\nout}{n_o}
+\setlength{\tabcolsep}{4pt}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,columns=fullflexible,keepspaces=true,showstringspaces=false,
+ numbers=left,numberstyle=\tiny\color{black!50},commentstyle=\color{black!55}}
+\begin{document}
+\title{Beyond Linear Token Scaling: Measurement-Driven Estimation of Per-Query Water Consumption for Open-Weight LLM Inference}
+\author{}
+\maketitle
+\doublespacing
+
+\begin{abstract}
+\normalsize\bfseries Per-query water estimates for large language models scale a single disclosed energy figure linearly with input tokens and ignore output length. We test that rule by measuring GPU energy for three Qwen2.5 models (0.5B, 1.5B, 3B) on one NVIDIA T4 over 48 input--output length settings, then predicting 180 held-out Dolly-15k queries. The input-proportional rule gives 94--151\% mean error. Adding an output term cuts this to 5.5--6.0\% for the 1.5B and 3B models and 27.7\% for the noisier 0.5B model. Output length explains 92--99.9\% of variance across the grid. Contrary to our initial hypothesis, quadratic attention terms did not clearly improve held-out prediction. For 1.5B, the input rule understates long-generation water by 94\% and overstates long-context water 26-fold.
+\end{abstract}
+
+\section{Introduction}
+Inference servers turn electricity into heat, and both cooling and power generation consume freshwater \cite{li2023}. Providers disclose energy for one typical prompt but not its token count \cite{elsworth2025}. Sharma \textit{et al.}~\cite{sharma2026} therefore assume a baseline count and scale energy linearly with input tokens. Their own analysis attributes 51\% of the variance in the Gemini estimate to that assumed count, and they list output length as future work.
+
+The naive rule fails because generation is sequential: each output token needs its own forward pass, whereas the whole prompt is processed in one. A useful replacement must balance accuracy against simplicity, and must rely on noisy on-board sensors because facility water data are not public. We contribute:
+\begin{itemize}
+\item a controlled measurement of energy against input and output length on three model sizes;
+\item a held-out test of the input-proportional rule against five alternatives, with an ablation;
+\item the resulting water error by interaction type, and its sensitivity to batching, quantization and energy accounting.
+\end{itemize}
+
+\section{Problem Formulation}
+Let a query have $\nin$ input and $\nout$ output tokens and consume GPU energy $e$ (J). Following \cite{sharma2026}, operational water in region $r$ is
+\begin{equation}
+w_r=\kappa_r\,e,\quad \kappa_r=\frac{\mathrm{WUE}+\mathrm{PUE}\cdot\mathrm{EWIF}_r}{3600},
+\label{eq:water}
+\end{equation}
+in mL, where WUE is on-site water (L/kWh), PUE is facility overhead, and EWIF is the water intensity of electricity (L/kWh). We seek an estimator $\hat e(\nin,\nout)$ that minimizes error on unseen queries. Since $\kappa_r$ multiplies both $e$ and $\hat e$, the relative water error
+\begin{equation}
+\delta=(\hat w_r-w_r)/w_r=(\hat e-e)/e
+\label{eq:delta}
+\end{equation}
+does not depend on region. Regional parameters change millilitres, not the relative error of a scaling rule.
+
+Three constraints compete. \textit{Accuracy} favours more terms, while \textit{simplicity} favours few, since providers disclose little. \textit{Energy} per query can fall while \textit{latency} rises, as under quantization. \textit{Attribution} of idle power changes the answer itself. We also assume that published annual WUE, PUE and EWIF averages apply to a single query, which is a known simplification \cite{sharma2026}.
+
+\section{Literature Synthesis}
+Table~\ref{tab:lit} positions the closest work. Water studies have an accounting chain but no measured token dependence; energy studies measure token effects but stop before water. Wilkins \textit{et al.}~\cite{wilkins2024} already model energy from input and output size, so an output-aware energy model is not itself new. Our gap is narrower: no study in Table~\ref{tab:lit} tests the input-only rule used for water against measured energy, or reports the water error it causes. Broader reviews \cite{barnett2026,natarajan2025} call for transparency but do not address token scaling.
+
+\begin{table*}[t]
+\caption{Literature synthesis matrix}
+\label{tab:lit}
+\centering\footnotesize
+\begin{tabular}{@{}p{3.1cm}p{4.0cm}p{3.5cm}cp{4.6cm}@{}}
+\toprule
+Study & Energy source & Token dependence & Water & Gap relative to this work\\
+\midrule
+Li \textit{et al.} \cite{li2023} & Published estimates & Not modelled & Yes & Methodology, no length scaling\\
+Sharma \textit{et al.} \cite{sharma2026} & Provider disclosures & Linear in input only & Yes & Output length omitted\\
+Jegham \textit{et al.} \cite{jegham2025} & Inferred from API performance & Prompt-size tiers & Yes & Hardware inferred, not metered\\
+Elsworth \textit{et al.} \cite{elsworth2025} & Production telemetry & One median prompt & Yes & Token count not disclosed\\
+Samsi \textit{et al.} \cite{samsi2023} & Measured (LLaMA) & Empirical benchmark & No & No water chain\\
+Wilkins \textit{et al.} \cite{wilkins2024} & Measured, several LLMs & Input and output & No & Targets scheduling, not water\\
+\textbf{This work} & Measured (Qwen2.5, T4) & Input, output, quadratic & Yes & Small models, one GPU\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Methodology}
+\subsection{Measurement}
+We ran Qwen2.5-Instruct 0.5B, 1.5B and 3B \cite{qwen2024} in fp16 at batch size 1 with Hugging Face Transformers on one Tesla T4 (Google Colab). Energy came from the GPU's cumulative NVML counter. We report dynamic energy, $e=E_{\mathrm{GPU}}-P_{\mathrm{idle}}\Delta t$, with idle power (27.1--29.9\,W) measured in each session.
+
+The \textit{training grid} crosses input lengths of 64, 256, 1024 and 2048 tokens with output lengths of 1, 32, 128 and 512, with three repetitions in random order after warm-up (144 runs). Output length was forced exactly. The \textit{test set} is 60 random Dolly-15k prompts \cite{dolly2023} per model (180 runs), decoded greedily and capped at 256 new tokens. No Dolly run was used for fitting.
+
+\subsection{Energy Models}
+With key--value caching, generation step $t$ attends to $\nin+t$ tokens \cite{vaswani2017}. Summing a fixed and a context-dependent cost over $\nout$ steps, plus prefill, motivates
+\begin{equation}
+\hat e=\beta_0+\beta_1\nin+\beta_2\nout+\beta_3\nin^2+\beta_4\nin\nout+\beta_5\nout^2 .
+\label{eq:m2}
+\end{equation}
+This is M2; M1 keeps $\beta_0$--$\beta_2$. The benchmark rule B0 is $\hat e=e_{\mathrm{ref}}\,\nin/256$, anchored at our measured $(256,128)$ cell, the grid input closest to the 300 tokens assumed in \cite{sharma2026}. Fairer baselines are a constant (C), a fitted input line (B1) and an output-only line (O1). All fits use ordinary least squares. We report mean absolute percentage error (MAPE), mean absolute error (MAE) and $R^2$.
+
+\section{Experimental Evaluation}
+\subsection{Energy Follows Output, Not Input}
+Fig.~\ref{fig:scaling} shows the central result. At 128 output tokens, raising the input 32-fold changes 3B energy by only 7\%, while B0 predicts a 32-fold rise. Energy instead grows almost linearly with output. In the balanced grid, output length explains 92.2\%, 99.7\% and 99.9\% of the variance in cell means for 0.5B, 1.5B and 3B.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1,horizontal sep=2.1cm},width=0.46\textwidth,height=5.2cm,ymin=0]
+\nextgroupplot[title={(a) Output fixed at 128 tokens},xlabel={Input tokens $n_i$},ylabel={Dynamic energy (J/query)},ymax=600,xmin=0,xmax=2150,
+ xtick={64,512,1024,2048},legend style={at={(0.98,0.97)},anchor=north east}]
+\addplot[sC,thick,mark=triangle*,error bars/.cd,y dir=both,y explicit] table[x=x,y=y,y error=sd]{figures/n_in_3B.dat};\addlegendentry{3B}
+\addplot[sB,thick,mark=square*,error bars/.cd,y dir=both,y explicit] table[x=x,y=y,y error=sd]{figures/n_in_15B.dat};\addlegendentry{1.5B}
+\addplot[sA,thick,mark=*,error bars/.cd,y dir=both,y explicit] table[x=x,y=y,y error=sd]{figures/n_in_05B.dat};\addlegendentry{0.5B}
+\addplot[black!65,dashed,thick,domain=0:640]{240.9*x/256};\addlegendentry{B0 rule (3B)}
+\nextgroupplot[title={(b) Input fixed at 256 tokens},xlabel={Output tokens $n_o$},ylabel={Dynamic energy (J/query)},ymax=1150,xmin=0,xmax=540,
+ xtick={1,128,256,512},legend style={at={(0.02,0.97)},anchor=north west}]
+\addplot[sC,thick,mark=triangle*,error bars/.cd,y dir=both,y explicit] table[x=x,y=y,y error=sd]{figures/n_out_target_3B.dat};\addlegendentry{3B}
+\addplot[sB,thick,mark=square*,error bars/.cd,y dir=both,y explicit] table[x=x,y=y,y error=sd]{figures/n_out_target_15B.dat};\addlegendentry{1.5B}
+\addplot[sA,thick,mark=*,error bars/.cd,y dir=both,y explicit] table[x=x,y=y,y error=sd]{figures/n_out_target_05B.dat};\addlegendentry{0.5B}
+\addplot[black!65,dashed,thick,domain=0:540]{240.9};\addlegendentry{B0 rule (3B)}
+\end{groupplot}
+\end{tikzpicture}
+\caption{Measured energy (mean $\pm$ 1 SD, three runs) against (a) input and (b) output length. The B0 rule predicts growth where there is almost none, and none where growth is strong.}
+\label{fig:scaling}
+\end{figure*}
+
+\subsection{Held-Out Accuracy}
+Table~\ref{tab:results} reports error on the Dolly queries. B0 has negative $R^2$ for every model and a higher MAE than predicting a constant. Refitting the input line (B1) does not rescue it, so the missing variable is the problem, not the calibration. Nor does the anchor matter: placing it at 32 or 512 output tokens gives 88--479\% MAPE. Fig.~\ref{fig:pred} shows the pattern for 1.5B. M1 reduces MAPE to 6.0\% (95\% bootstrap interval 4.2--8.3) for 1.5B and 5.5\% (4.3--6.9) for 3B. Most of that gain comes from output alone (O1). For 1.5B, M1 attributes 1.49\,J to each output token and 0.015\,J to each input token, a ratio near 100.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.94\columnwidth,height=6.4cm,xmin=0,xmax=420,ymin=0,ymax=900,xlabel={Measured energy (J/query)},ylabel={Predicted energy (J/query)},
+ legend style={at={(0.5,1.03)},anchor=south,legend columns=3}]
+\addplot[only marks,mark=square*,mark size=1.6pt,sB,mark options={draw=white,line width=0.3pt}] table[x=e,y=b0]{figures/dolly_15B.dat};\addlegendentry{B0 rule}
+\addplot[only marks,mark=*,mark size=1.8pt,sA,mark options={draw=white,line width=0.3pt}] table[x=e,y=m1]{figures/dolly_15B.dat};\addlegendentry{M1}
+\addplot[black!65,dashed,domain=0:420]{x};\addlegendentry{Perfect}
+\end{axis}
+\end{tikzpicture}
+\caption{Predicted against measured energy for the 60 held-out 1.5B queries.}
+\label{fig:pred}
+\end{figure}
+
+\begin{table*}[t]
+\caption{Energy prediction error on held-out Dolly-15k queries (60 per model, fitted on the grid only)}
+\label{tab:results}
+\centering\footnotesize
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+& \multicolumn{3}{c}{0.5B} & \multicolumn{3}{c}{1.5B} & \multicolumn{3}{c}{3B}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(l){8-10}
+Model & MAPE (\%) & MAE (J) & $R^2$ & MAPE (\%) & MAE (J) & $R^2$ & MAPE (\%) & MAE (J) & $R^2$\\
+\midrule
+\input{tab_results}
+\end{tabular}
+\end{table*}
+
+\subsection{Ablation}
+Table~\ref{tab:abl} removes one term at a time from M2. Only $\nout$ is indispensable. The interaction $\nin\nout$ lowers cross-validated error for 0.5B and 1.5B, but its coefficient is indistinguishable from zero for 3B. The $\nout^2$ interval includes zero for all models. We therefore find no consistent superlinear effect within 2{,}048 input and 512 output tokens, and prefer M1 for its simplicity. For 0.5B, M2 remains better.
+
+\begin{table}[t]
+\caption{Ablation: Dolly MAPE (\%) and leave-one-cell-out grid MAE (J)}
+\label{tab:abl}
+\centering\footnotesize
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+& \multicolumn{2}{c}{0.5B} & \multicolumn{2}{c}{1.5B} & \multicolumn{2}{c}{3B}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Terms & MAPE & CV & MAPE & CV & MAPE & CV\\
+\midrule
+\input{tab_ablation}
+\end{tabular}
+\end{table}
+
+\subsection{Effect on Water Estimates}
+We apply (\ref{eq:water}) with the Google values WUE $=1.15$\,L/kWh and PUE $=1.09$, and the operational regional EWIF values reported in \cite{sharma2026}: Oregon 0.30, Iowa 0.57, Arizona 1.43 and Virginia 1.53\,L/kWh. Fig.~\ref{fig:water} shows four measured query shapes. B0 understates long generation by 94\% (0.037 against 0.586\,mL) and overstates long context 26-fold (1.187 against 0.046\,mL). It thus ranks the two in the wrong order. By (\ref{eq:delta}), these relative errors hold in all four regions, although absolute water is 1.9 times higher in Virginia than in Oregon.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=0.74\columnwidth,height=6.6cm,xmin=0,xmax=1.6,bar width=7pt,enlarge y limits=0.17,
+ xlabel={Water (mL/query)},symbolic y coords={ctx,gen,chat,short},ytick=data,
+ yticklabels={{Long context\\(2048, 32)},{Long gen.\\(64, 512)},{Chat\\(256, 128)},{Short Q\&A\\(64, 32)}},yticklabel style={align=right},
+ ymajorgrids=false,nodes near coords,every node near coord/.append style={font=\scriptsize,text=black,/pgf/number format/.cd,fixed,fixed zerofill,precision=3},
+ legend style={at={(0.5,1.03)},anchor=south,legend columns=2},reverse legend]
+\addplot[fill=sB,draw=none] coordinates{(1.187,ctx)(0.037,gen)(0.148,chat)(0.037,short)};\addlegendentry{B0 rule}
+\addplot[fill=sA,draw=none] coordinates{(0.046,ctx)(0.586,gen)(0.148,chat)(0.038,short)};\addlegendentry{Measured}
+\end{axis}
+\end{tikzpicture}
+\caption{Water per query for 1.5B with Virginia parameters, by $(n_i,n_o)$. Chat matches by construction because it anchors B0.}
+\label{fig:water}
+\end{figure}
+
+A Sobol analysis of M1 with Dolly token lengths gave first-order shares of 0.78--0.86 for output length, 0.10--0.18 for EWIF (uniform, 0.30--1.80\,L/kWh) and under 0.01 for input length. These shares depend on our chosen ranges and are not directly comparable with the 51\% in \cite{sharma2026}.
+
+\subsection{Trade-Offs: Batching and Quantization}
+For 1.5B, batch size 4 cut dynamic energy per query to 0.20--0.32 of the batch-1 value, so absolute coefficients do not transfer between serving setups. Output length still dominated: at batch 4, raising output from 32 to 512 tokens multiplied energy by 12--18, whereas raising input from 256 to 1024 multiplied it by 1.1--1.6.
+
+Four-bit NF4 exposes an accounting conflict. Runs took about 1.9 times as long. Dynamic energy fell to 0.62--0.80 of fp16 in five of six settings (1.07 in the other), yet total GPU energy, including idle draw, \textit{rose} to 1.23--1.46. Whether quantization ``saves water'' thus depends on who is charged for idle power. Our main finding does not: with total energy, M1 gives 13.2\%, 5.3\% and 6.3\% MAPE, against 94--160\% for B0.
+
+\section{Limitations}
+\textbf{Scale.} A T4 running models up to 3B is not a production cluster. We claim the shape of the error, not provider-level millilitres. We test the scaling rule of \cite{sharma2026}, not its published totals.
+
+\textbf{Sensors.} Median run-to-run variation was 4.5\% for 1.5B, 11\% for 3B and 31\% for 0.5B, whose short runs barely exceed idle power. CodeCarbon agreed with NVML almost exactly, but it reads the same counter, so this is not independent validation. On-board sensors can sample only part of the runtime on some GPUs \cite{yang2024}; an external meter is needed.
+
+\textbf{Test coverage.} Dolly prompts are short (median 50 tokens), with 37 of 60 below the smallest grid input, so they test output scaling far better than input scaling. Between 18 and 29 of the 60 answers per model hit the 256-token cap.
+
+\textbf{Boundary.} We exclude CPU, memory, training and manufacturing. Very long contexts, where attention cost may become superlinear, were not tested. In practice output length is also unknown before a query runs, so M1 suits reporting better than forecasting.
+
+\section{Conclusion}
+On our hardware, scaling water with input tokens alone is worse than assuming a constant in absolute error. One additional variable, output length, removes most of the error for the 1.5B and 3B models. Quadratic terms were not consistently needed. Providers could make per-query water figures far more comparable by disclosing the output tokens behind them. Future work should repeat the grid on data-center GPUs with external metering, longer contexts and realistic batching.
+
+\singlespacing
+\bibliographystyle{IEEEtran}
+{\raggedright\bibliography{refs}\par}
+
+\onecolumn
+\appendices
+\section{AI Disclosure}
+\label{app:ai}
+\noindent\textbf{Tool.} Claude (Anthropic, model Opus 5.5), used through Claude Code in December 2026.
+
+\medskip\noindent
+\begin{tabular}{@{}p{3.6cm}p{12.6cm}@{}}
+\toprule
+Stage & AI contribution\\
+\midrule
+Experiment code & Wrote the measurement notebook from the authors' experimental plan, and corrected two run-time errors (a file path and a tokenizer call) that the authors reported.\\
+Literature & Retrieved the parameters of \cite{sharma2026} from the publisher's page, suggested additional references, and checked bibliographic records against arXiv, Crossref and publisher data.\\
+Analysis & Wrote the analysis code, fitted the models, and produced the tables and figures from the measured data.\\
+Writing & Drafted the text of this report, the presentation slides and their speaker notes.\\
+\bottomrule
+\end{tabular}
+
+\medskip\noindent\textbf{Author contribution.} The authors chose the topic, gap, models, metrics and experimental plan, and ran all experiments on Google Colab.
+
+\medskip\noindent\textbf{Data integrity.} Every energy value comes from the authors' own GPU runs. No measurement was generated, simulated or altered by AI. Water values are calculated from those measurements and published parameters.
+
+\section{Claim--Evidence Audit}
+\noindent\begin{tabular}{@{}p{4.9cm}p{6.6cm}p{4.6cm}@{}}
+\toprule
+Claim & Evidence & Boundary\\
+\midrule
+Input-only scaling misestimates energy & Table~\ref{tab:results}: 94--151\% MAPE, negative $R^2$; 88--479\% under other anchors & Qwen2.5 up to 3B, one T4\\
+\addlinespace
+Adding output length removes most error & Table~\ref{tab:results}: M1 at 6.0\% and 5.5\% MAPE (1.5B, 3B) & 27.7\% for 0.5B, where sensor noise is high\\
+\addlinespace
+Output length dominates energy & Fig.~\ref{fig:scaling}: 92.2--99.9\% of variance in cell means & Inputs to 2048, outputs to 512 tokens\\
+\addlinespace
+Quadratic terms are not consistently needed & Table~\ref{tab:abl}: coefficient intervals and cross-validation & Interaction does help 0.5B; long contexts untested\\
+\addlinespace
+Water estimates can be ranked wrongly & Fig.~\ref{fig:water}: $-94\%$ and 26-fold errors & 1.5B, four query shapes; water calculated, not metered\\
+\addlinespace
+Quantization savings depend on accounting & Dynamic 0.62--1.07, total 1.23--1.46 of fp16 & 1.5B only, two repetitions\\
+\bottomrule
+\end{tabular}
+
+\section{Reproducibility}
+Python 3.13, PyTorch 2.14.1, Transformers 5.24.1. Seeds: 0 for sampling and run order, 22 for analysis. All code and raw data (348 runs: 144 grid, 180 Dolly, 24 robustness) are in the project repository, with instructions to regenerate the tables and figures.
+\end{document}
