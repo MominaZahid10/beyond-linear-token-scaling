@@ -51,4 +51,4 @@ We tested small models on a single graphics card, so the exact numbers won't mat
 
 ## Credits
 
-The question-only method and the water figures come from Sharma et al., "The Hidden Thirst of AI" (2026). Claude (Anthropic) helped write the code, run the analysis and draft the paper. All energy measurements come from our own experiments.
+The question-only method and the water figures come from Sharma et al., "The Hidden Thirst of AI" (2026).All energy measurements come from our own experiments.
