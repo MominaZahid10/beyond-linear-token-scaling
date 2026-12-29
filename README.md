@@ -1,77 +1,54 @@
 # Beyond Linear Token Scaling
 
-**Does the water cost of an LLM query depend on the prompt or on the answer?**
+**What uses more water: asking an AI a long question, or getting a long answer?**
 
-Published per-query water estimates often scale energy with *input* tokens only. This project tests that rule by measuring GPU energy for three open-weight models, then converting energy to water.
+AI models run on computers that use electricity, and both cooling those computers and generating that electricity use water. A published method estimates the water behind each AI query from the length of the *question* alone. We measured real energy use to see whether that works.
 
-**Main finding:** on our hardware, energy follows the length of the answer, not the prompt. The input-only rule is off by 94–151% on unseen prompts. Adding output length cuts the error to about 6% for the 1.5B and 3B models.
+**It doesn't. In our tests, the length of the answer is what matters.**
 
-![Energy against input and output length](figures/energy_vs_length.png)
+![Water per query: our measurements compared with the question-only estimate](figures/water_per_query.png)
 
-## Results
+*Blue is based on our measurements. Orange is what the question-only method predicts. "In" is the length of the question and "out" is the length of the answer, in tokens (small chunks of text). The two match for "Chat" because we used it as the starting point.*
 
-Mean absolute percentage error on 60 held-out Dolly-15k prompts per model. All models were fitted on the controlled grid only.
+## What we found
 
-| Energy model | Qwen2.5-0.5B | Qwen2.5-1.5B | Qwen2.5-3B |
-|---|---:|---:|---:|
-| B0: input-only rule | 116.0% | 151.1% | 93.8% |
-| C: constant | 165.1% | 198.5% | 84.6% |
-| B1: refitted input line | 138.3% | 191.0% | 83.2% |
-| O1: output only | 31.1% | 7.5% | 6.8% |
-| **M1: input + output** | **27.7%** | **6.0%** | **5.5%** |
-| M2: full quadratic | 20.7% | 5.3% | 5.8% |
+- **Long answers cost much more than the old method suggests.** It missed 94% of the water behind a long answer.
+- **Long questions cost much less.** For a long document with a short reply, it guessed 26 times too high.
+- **Counting the answer fixes most of the problem.** On questions our method had not seen before, the average error fell from 151% to 6% for the mid-sized model shown here. The largest model improved by a similar amount. The smallest was harder to predict, with 28% error.
 
-- Output length explains 92–99.9% of the variance in energy across the grid.
-- Quadratic attention terms did not help consistently, contrary to our initial hypothesis.
-- For the 1.5B model, the input-only rule understates a long answer's water by 94% and overstates a long document's water 26-fold.
+So if AI companies shared how long their answers are, water estimates would be far easier to compare.
 
-![Water per query](figures/water_per_query.png)
+## How we did it
 
-## Method
+1. Ran three small open AI models (Qwen2.5) on one graphics card and measured the energy each query used.
+2. Tried different question and answer lengths, then tested our method on 60 real prompts per model.
+3. Converted energy into water using published figures.
 
-1. **Measure.** Qwen2.5-Instruct 0.5B, 1.5B and 3B on one NVIDIA T4, using the GPU's NVML energy counter with idle power subtracted. The grid has 4 input lengths × 4 output lengths × 3 repeats (144 runs).
-2. **Fit** six energy models on the grid.
-3. **Test** on 180 runs of real Dolly-15k prompts, plus 24 robustness runs (batch size 4 and 4-bit).
-4. **Convert** to water: `water (mL) = energy (Wh) × (WUE + PUE × EWIF)`.
+The full details are in the [paper](report/paper.pdf).
 
-Full details are in the [paper](report/paper.pdf).
+## Try it yourself
 
-## Reproduce the analysis
-
-No GPU is needed, because the measurements are included.
+Our measurements are included, so you don't need a graphics card:
 
 ```bash
 pip install -r requirements.txt
-python analysis.py data/measurements.csv   # fits, ablation, water, sensitivity -> data/analysis.json
-python make_assets.py                      # tables and figure data for the paper
-python plots.py                            # figures in this README
+python analysis.py data/measurements.csv
+python plots.py
 ```
 
-To repeat the measurements (about 1 GPU hour), open [`notebooks/measure_energy.ipynb`](notebooks/measure_energy.ipynb) in Google Colab with a T4 GPU and run all cells.
+To repeat the measurements, open [the notebook](notebooks/measure_energy.ipynb) in Google Colab, choose a T4 GPU and run all cells. It takes about an hour.
 
-## Repository layout
+## What's in here
 
-| Path | Contents |
-|---|---|
-| `notebooks/measure_energy.ipynb` | Energy measurement on Colab |
-| `data/measurements.csv` | 348 measured runs |
-| `data/env_*.json` | Idle power and software versions per session |
-| `analysis.py` | Model fitting, ablation, water conversion, Sobol analysis |
-| `make_assets.py`, `plots.py` | Paper tables and README figures |
-| `report/` | Paper (PDF and LaTeX source) |
+- `notebooks/`: the experiment
+- `data/`: our 348 measurements
+- `analysis.py`, `plots.py`, `make_assets.py`: the analysis, charts and paper tables
+- `report/`: the paper
 
-## Limitations
+## Keep in mind
 
-- One T4 and models up to 3B. The shape of the error is the claim, not provider-level millilitres.
-- Energy comes from the on-board GPU sensor only. CodeCarbon agreed, but it reads the same counter, so it is not independent validation.
-- The 0.5B model is noisy (31% median run-to-run variation).
-- Test prompts are short (median 50 tokens), so they test output scaling better than input scaling.
-- Water is calculated from published parameters, not metered.
+We tested small models on a single graphics card, so the exact numbers won't match large commercial systems. Water was calculated, not measured directly.
 
-## Reference
+## Credits
 
-The input-only rule and water parameters come from B. Sharma et al., "The Hidden Thirst of AI," *Green*, vol. 1, no. 2, 2026. Other references are in the paper.
-
-## AI assistance
-
-Claude (Anthropic) was used to write code, run the analysis and draft the paper. All energy values come from real GPU runs. See Appendix A of the paper.
+The question-only method and the water figures come from Sharma et al., "The Hidden Thirst of AI" (2026). Claude (Anthropic) helped write the code, run the analysis and draft the paper. All energy measurements come from our own experiments.
